@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>F1 ESP32 Flag Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+<style>
+    :root {
+        --bg-dark: #121212;
+        --panel-bg: #1e1e1e;
+        --row-border: #262626;
+        --text-main: #e0e0e0;
+        --text-muted: #888;
+        --green: #2ecc71;
+        --purple: #9b59b6;
+        --orange: #f39c12;
+        --blue: #3498db;
+        --red: #e74c3c;
+        --yellow: #f1c40f;
+        --accent: #3498db;
+
+        --fia-purple: #C300FF;
+        --fia-green: #00D26A;
+        --fia-yellow: #FFD400;
+
+        --scroll-track: #0d0e10;
+        --scroll-thumb: #3a3d44;
+        --scroll-thumb-hover: #4d515a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+    }
+    body {
+        background-color: #000;
+        color: var(--text-main);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        font-size: 13px;
+    }
+
+    /* Custom scrollbar */
+    * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) var(--scroll-track); }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: var(--scroll-track); }
+    ::-webkit-scrollbar-thumb {
+        background-color: var(--scroll-thumb);
+        border-radius: 6px;
+        border: 2px solid var(--scroll-track);
+        background-clip: padding-box;
+    }
+    ::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-thumb-hover); }
+
+    .window {
+        background-color: var(--bg-dark);
+        overflow: hidden;
+        width: 100vw;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+    }
+    .header {
+        background-color: #1a1a1a;
+        padding: 10px 15px;
+        display: flex;
+        align-items: center;
+        border-bottom: 1px solid #333;
+        flex-shrink: 0;
+    }
+    .mac-dots span {
+        display: inline-block;
+        width: 12px; height: 12px;
+        border-radius: 50%;
+        margin-right: 6px;
+    }
+    .mac-dots .red { background: #ff5f56; }
+    .mac-dots .yellow { background: #ffbd2e; }
+    .mac-dots .green { background: #27c93f; }
+
+    .title-bar { margin-left: 15px; display: flex; gap: 15px; color: var(--text-muted); align-items: center; }
+
+    .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); display:inline-block; margin-right: 6px; }
+    .conn-dot.live { background: var(--green); animation: pulse 1.6s infinite; }
+    .conn-dot.err { background: var(--red); }
+    .conn-dot.stale { background: var(--orange); animation: pulse 1.2s infinite; }
+    @keyframes pulse {
+        0%,100% { box-shadow: 0 0 0 0 rgba(46,204,113,0.5); }
+        50% { box-shadow: 0 0 0 5px rgba(46,204,113,0); }
+    }
+
+    .mono { font-family: 'SF Mono', Menlo, monospace; }
+
+    .lap-count { font-family: 'SF Mono', Menlo, monospace; color: var(--text-main); white-space: nowrap; }
+    .lap-count .cur { color: white; font-weight: 700; }
+
+    .track-status-pill {
+        display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+        border-radius: 4px; background: rgba(255,255,255,0.05); font-weight: 700; font-size: 11px;
+        letter-spacing: 0.03em; white-space: nowrap;
+    }
+    .track-status-pill .flag-icon { width: 16px; height: 16px; flex-shrink: 0; object-fit: contain; }
+
+    /* Main Content Layout */
+    .dashboard-container {
+        flex: 1;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 20px;
+        overflow-y: auto;
+    }
+
+    .card {
+        background: #181a1f;
+        border: 1px solid #333;
+        border-radius: 12px;
+        width: 100%;
+        max-width: 600px;
+        padding: 24px;
+        box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+    }
+
+    .card-title {
+        font-size: 18px;
+        font-weight: 700;
+        color: #fff;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1px solid #282c34;
+        padding-bottom: 12px;
+    }
+
+    .form-group { display: flex; flex-direction: column; gap: 8px; }
+    .form-group label { color: var(--text-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+    .form-group input[type="text"] {
+        background: #101215; border: 1px solid #2d3139; color: #fff;
+        padding: 10px 14px; border-radius: 6px; font-family: 'SF Mono', Menlo, monospace; font-size: 13px;
+        outline: none;
+    }
+    .form-group input[type="text"]:focus { border-color: var(--accent); }
+
+    .form-checkbox { display: flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; color: #ddd; user-select: none; }
+    .form-checkbox input { width: 16px; height: 16px; cursor: pointer; }
+
+    .esp-status {
+        font-family: 'SF Mono', Menlo, monospace;
+        font-size: 12px;
+        padding: 10px 14px;
+        border-radius: 6px;
+        background: #121417;
+        color: #888;
+        border: 1px solid #22252b;
+    }
+    .esp-status.success { color: var(--green); border-color: rgba(46,204,113,0.3); }
+    .esp-status.error { color: var(--red); border-color: rgba(231,76,60,0.3); }
+    .esp-status.sending { color: var(--yellow); border-color: rgba(241,196,15,0.3); }
+
+    .section-title { color: var(--text-muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+
+    .flag-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .flag-btn {
+        background: #22252c; border: 1px solid #333; color: #fff; padding: 14px 10px;
+        border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;
+        display: flex; flex-direction: column; align-items: center; gap: 6px;
+        transition: background 0.15s ease, transform 0.05s ease;
+    }
+    .flag-btn:hover { background: #2c3039; }
+    .flag-btn:active { transform: scale(0.98); }
+    .flag-btn.green { border-bottom: 4px solid var(--green); }
+    .flag-btn.yellow { border-bottom: 4px solid var(--yellow); }
+    .flag-btn.dyellow { border-bottom: 4px solid #d35400; }
+    .flag-btn.sc { border-bottom: 4px solid var(--orange); }
+    .flag-btn.vsc { border-bottom: 4px solid var(--purple); }
+    .flag-btn.red { border-bottom: 4px solid var(--red); }
+    .flag-btn.blue { border-bottom: 4px solid var(--blue); }
+    .flag-btn.chequered { border-bottom: 4px solid #ffffff; }
+    .flag-btn.off { border-bottom: 4px solid #555555; }
+</style>
+</head>
+<body>
+
+<div class="window">
+    <div class="header">
+        <div class="mac-dots">
+            <span class="red"></span><span class="yellow"></span><span class="green"></span>
+        </div>
+        <div class="title-bar">
+            <span id="sessionName">Waiting for session…</span>
+            <span><span class="conn-dot" id="connDot"></span><span id="connText">Connecting</span></span>
+            <span class="mono" style="color:white;" id="clockValue">--:--:--</span>
+            <span class="lap-count" id="lapCount" style="display:none;"></span>
+            <span id="trackStatusPill" class="track-status-pill" style="display:none;">
+                <img class="flag-icon" id="trackStatusIcon" src="" alt="" />
+                <span id="trackStatusLabel"></span>
+            </span>
+        </div>
+    </div>
+
+    <div class="dashboard-container">
+        <div class="card">
+            <div class="card-title">
+                <span>ESP32 Flag Controller</span>
+            </div>
+
+            <div class="form-group">
+                <label for="espIpInput">ESP32 IP Address / Host</label>
+                <input type="text" id="espIpInput" placeholder="e.g. 192.168.1.50 or 192.168.8.102" />
+            </div>
+
+            <label class="form-checkbox">
+                <input type="checkbox" id="espAutoSync" checked />
+                <span>Automatically sync live F1 Track Flags to ESP32</span>
+            </label>
+
+            <div id="espStatus" class="esp-status">Status: Idle</div>
+
+            <div>
+                <div class="section-title" style="margin-bottom:12px;">Manual Flag Controls</div>
+                <div class="flag-grid">
+                    <button class="flag-btn green" onclick="window.sendEsp32Flag('green')">🟢 Green</button>
+                    <button class="flag-btn yellow" onclick="window.sendEsp32Flag('yellow')">🟡 Yellow</button>
+                    <button class="flag-btn dyellow" onclick="window.sendEsp32Flag('dyellow')">⚠️ Double Yel</button>
+                    <button class="flag-btn sc" onclick="window.sendEsp32Flag('sc')">🏎️ Safety Car</button>
+                    <button class="flag-btn vsc" onclick="window.sendEsp32Flag('vsc')">⏱️ VSC</button>
+                    <button class="flag-btn red" onclick="window.sendEsp32Flag('red')">🔴 Red</button>
+                    <button class="flag-btn blue" onclick="window.sendEsp32Flag('blue')">🔵 Blue</button>
+                    <button class="flag-btn chequered" onclick="window.sendEsp32Flag('chequered')">🏁 Chequered</button>
+                    <button class="flag-btn off" onclick="window.sendEsp32Flag('off')">🔌 Off</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const WS_URL = "wss://api.pitwall.me/ws";
+  const RECONNECT_MS = 5000;
+  
+  const CLOCK_STATE = {
+    COUNTDOWN: 'countdown',
+    RUNNING: 'running',
+    PAUSED: 'paused',
+    FINISHED: 'finished',
+    ENDED: 'ended'
+  };
+
+  const SESSION_ENDED_STATUSES = new Set([
+    'Finalised', 'Finalized', 'Finished', 'Ends', 'Aborted'
+  ]);
+
+  const TRACK_STATUS_MAP = {
+    '1': { label: 'Track Clear',        color: 'var(--green)',  iconSrc: 'flags/green-flag.svg' },
+    '2': { label: 'Yellow Flag',        color: 'var(--fia-yellow)', iconSrc: 'flags/yellow-flag.svg' },
+    '3': { label: 'Track Status',       color: 'var(--blue)',   iconSrc: 'flags/blue-flag.svg' },
+    '4': { label: 'Safety Car',         color: 'var(--orange)', iconSrc: 'flags/black-and-white-flag.svg' },
+    '5': { label: 'Red Flag',           color: 'var(--red)',    iconSrc: 'flags/red-flag.svg' },
+    '6': { label: 'Virtual Safety Car', color: 'var(--orange)', iconSrc: 'flags/double-yellow-flag.svg' },
+    '7': { label: 'VSC Ending',         color: 'var(--fia-yellow)', iconSrc: 'flags/double-yellow-flag.svg' }
+  };
+
+  const TRACK_TO_ESP32_MAP = {
+    '1': 'green',
+    '2': 'yellow',
+    '3': 'dyellow',
+    '4': 'sc',
+    '5': 'red',
+    '6': 'vsc',
+    '7': 'vsc'
+  };
+
+  // DOM refs
+  const sessionNameEl = document.getElementById('sessionName');
+  const connDot = document.getElementById('connDot');
+  const connText = document.getElementById('connText');
+  const clockValue = document.getElementById('clockValue');
+  const lapCountEl = document.getElementById('lapCount');
+  const trackStatusPill = document.getElementById('trackStatusPill');
+  const trackStatusIcon = document.getElementById('trackStatusIcon');
+  const trackStatusLabel = document.getElementById('trackStatusLabel');
+
+  // ESP Modal / Form elements
+  const espIpInput = document.getElementById('espIpInput');
+  const espAutoSync = document.getElementById('espAutoSync');
+  const espStatus = document.getElementById('espStatus');
+
+  espIpInput.value = localStorage.getItem('esp32_ip') || '';
+  espAutoSync.checked = localStorage.getItem('esp32_autosync') !== 'false';
+
+  espIpInput.addEventListener('input', () => localStorage.setItem('esp32_ip', espIpInput.value.trim()));
+  espAutoSync.addEventListener('change', () => localStorage.setItem('esp32_autosync', espAutoSync.checked));
+
+  let lastSentFlag = null;
+
+  window.sendEsp32Flag = function(stateName) {
+    const ip = espIpInput.value.trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+    if (!ip) {
+      espStatus.className = 'esp-status error';
+      espStatus.textContent = 'Status: Please enter ESP32 IP Address!';
+      return;
+    }
+
+    espStatus.className = 'esp-status sending';
+    espStatus.textContent = `Status: Sending "${stateName}" to ${ip}...`;
+
+    fetch(`http://${ip}/flag?state=${stateName}`, { mode: 'no-cors' })
+      .then(() => {
+        lastSentFlag = stateName;
+        espStatus.className = 'esp-status success';
+        espStatus.textContent = `Status: Sent "${stateName}" to ${ip}`;
+      })
+      .catch(() => {
+        espStatus.className = 'esp-status error';
+        espStatus.textContent = `Status: Request failed for ${ip}`;
+      });
+  };
+
+  // State
+  const state = {
+    sessionInfo: null,
+    extrapolatedClock: null,
+    clockLastReceivedAt: null,
+    lapCount: null,
+    trackStatus: null,
+    clockState: CLOCK_STATE.COUNTDOWN,
+    lastWsMessageAt: null,
+    wsDisconnectTimeout: null,
+    renderDirty: {
+      clock: false,
+      header: false
+    }
+  };
+
+  let ws = null;
+  let reconnectTimer = null;
+  let clockUpdateInterval = null;
+  let renderLoopId = null;
+
+  // Clock WS Feed
+  const CLOCK_WS_URL  = 'wss://proxy.cloudflare-eggshell171.workers.dev';
+  const CLOCK_RS      = '\x1e';
+  const CLOCK_BACKOFF = [2000, 4000, 8000, 16000, 30000];
+  let clockWs          = null;
+  let clockWsReconn    = null;
+  let clockWsFailCount = 0;
+
+  function clockWsSend(obj) {
+    if (clockWs && clockWs.readyState === WebSocket.OPEN)
+      clockWs.send(JSON.stringify(obj) + CLOCK_RS);
+  }
+
+  function connectClockWs() {
+    try { clockWs = new WebSocket(CLOCK_WS_URL); }
+    catch(e) { scheduleClockReconn(); return; }
+
+    clockWs.onopen = () => {
+      clockWsFailCount = 0;
+      clearTimeout(clockWsReconn); clockWsReconn = null;
+      clockWs.send(JSON.stringify({ protocol: 'json', version: 1 }) + CLOCK_RS);
+      clockWsSend({ type: 1, target: 'Subscribe', arguments: [['ExtrapolatedClock', 'SessionInfo']], invocationId: '1' });
+    };
+
+    clockWs.onmessage = ({ data }) => {
+      for (const frame of data.split(CLOCK_RS)) {
+        const f = frame.trim();
+        if (!f) continue;
+        let msg;
+        try { msg = JSON.parse(f); } catch(_) { continue; }
+
+        if (msg.type === 3 && msg.result) {
+          if (msg.result.SessionInfo) {
+            state.sessionInfo = msg.result.SessionInfo;
+            markDirty('header');
+            markDirty('clock');
+          }
+          if (msg.result.ExtrapolatedClock) mergeClockUpdate(msg.result.ExtrapolatedClock);
+          continue;
+        }
+        if (msg.type === 1 && msg.target === 'feed' && Array.isArray(msg.arguments) && msg.arguments.length >= 2) {
+          const [topic, payload] = msg.arguments;
+          if (topic === 'SessionInfo') {
+            state.sessionInfo = payload;
+            markDirty('header');
+            markDirty('clock');
+          }
+          if (topic === 'ExtrapolatedClock') mergeClockUpdate(payload);
+        }
+      }
+    };
+
+    clockWs.onerror = () => {};
+    clockWs.onclose = () => { clockWs = null; scheduleClockReconn(); };
+  }
+
+  function scheduleClockReconn() {
+    if (clockWsReconn) return;
+    const delay = CLOCK_BACKOFF[Math.min(clockWsFailCount, CLOCK_BACKOFF.length - 1)];
+    clockWsFailCount++;
+    clockWsReconn = setTimeout(() => { clockWsReconn = null; connectClockWs(); }, delay);
+  }
+
+  function markDirty(key) {
+    if (key) {
+      state.renderDirty[key] = true;
+    } else {
+      Object.keys(state.renderDirty).forEach(k => state.renderDirty[k] = true);
+    }
+  }
+
+  function setConn(connectionState, label){
+    connDot.className = 'conn-dot' + (connectionState ? ' ' + connectionState : '');
+    connText.textContent = label;
+  }
+
+  function connect(){
+    setConn('', 'Connecting');
+    try{
+      ws = new WebSocket(WS_URL);
+      ws.binaryType = 'arraybuffer';
+    }catch(e){
+      scheduleReconnect();
+      return;
+    }
+    ws.onopen = () => {
+      setConn('live', 'Live');
+      state.lastWsMessageAt = Date.now();
+      if (reconnectTimer){ clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (state.wsDisconnectTimeout){ clearTimeout(state.wsDisconnectTimeout); state.wsDisconnectTimeout = null; }
+    };
+    ws.onmessage = (evt) => {
+      state.lastWsMessageAt = Date.now();
+      if (state.wsDisconnectTimeout){ clearTimeout(state.wsDisconnectTimeout); state.wsDisconnectTimeout = null; }
+      
+      let raw;
+      try{
+        raw = (evt.data instanceof ArrayBuffer)
+          ? pako.inflate(new Uint8Array(evt.data), { to: 'string' })
+          : evt.data;
+        const obj = JSON.parse(raw);
+        if (obj && obj.type === 'bundle' && Array.isArray(obj.messages)){
+          obj.messages.forEach(processMessage);
+        } else {
+          processMessage(obj);
+        }
+      }catch(e){ console.warn('Message decode error:', e); }
+    };
+    ws.onerror = () => { setConn('err', 'Error'); };
+    ws.onclose = () => {
+      setConn('err', 'Reconnecting…');
+      ws = null;
+      scheduleReconnect();
+    };
+  }
+
+  function scheduleReconnect(){
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, RECONNECT_MS);
+  }
+
+  setInterval(() => {
+    if (state.lastWsMessageAt && Date.now() - state.lastWsMessageAt > 30000) {
+      if (!state.wsDisconnectTimeout) {
+        state.wsDisconnectTimeout = true;
+        setConn('stale', 'Extrapolating…');
+      }
+    }
+  }, 5000);
+
+  function processMessage(msg){
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.R && typeof msg.R === 'object'){
+      applyInitialState(msg.R);
+      return;
+    }
+    if (Array.isArray(msg.M)){
+      msg.M.forEach(entry => {
+        if (entry && entry.H === 'Streaming' && entry.M === 'feed' && Array.isArray(entry.A) && entry.A.length >= 2){
+          applyFeedUpdate(entry.A[0], entry.A[1]);
+        }
+      });
+      return;
+    }
+    if (Array.isArray(msg) && msg.length >= 2 && typeof msg[0] === 'string'){
+      applyFeedUpdate(msg[0], msg[1]);
+    }
+  }
+
+  function isSessionEnded(){
+    return !!(state.sessionInfo && SESSION_ENDED_STATUSES.has(state.sessionInfo.SessionStatus));
+  }
+
+  function updateClockState() {
+    if (isSessionEnded()) {
+      state.clockState = CLOCK_STATE.ENDED;
+      return;
+    }
+    if (!state.extrapolatedClock) return;
+
+    const remaining = state.extrapolatedClock.Remaining;
+    const extrapolating = state.extrapolatedClock.Extrapolating;
+
+    if (!remaining) {
+      state.clockState = CLOCK_STATE.ENDED;
+      return;
+    }
+
+    const secs = parseClockRemaining(remaining);
+    if (secs === null) return;
+
+    if (secs === 0) {
+      state.clockState = CLOCK_STATE.FINISHED;
+    } else if (extrapolating) {
+      state.clockState = CLOCK_STATE.RUNNING;
+    } else {
+      state.clockState = CLOCK_STATE.PAUSED;
+    }
+  }
+
+  function parseClockRemaining(value){
+    if (typeof value !== 'string') return null;
+    const parts = value.split(':').map(Number);
+    if (parts.length !== 3 || parts.some(part => Number.isNaN(part))) return null;
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+
+  function mergeClockUpdate(nextClock){
+    if (!nextClock) return;
+    state.extrapolatedClock = nextClock;
+    state.clockLastReceivedAt = Date.now();
+    updateClockState();
+    markDirty('clock');
+  }
+
+  function getDisplayClock() {
+    if (!state.extrapolatedClock) return '--:--:--';
+    if (isSessionEnded()) return state.extrapolatedClock.Remaining || '00:00:00';
+    if (!state.extrapolatedClock.Extrapolating || state.clockState === CLOCK_STATE.PAUSED) {
+      return state.extrapolatedClock.Remaining || '--:--:--';
+    }
+    
+    const initialSecs = parseClockRemaining(state.extrapolatedClock.Remaining);
+    if (initialSecs === null) return state.extrapolatedClock.Remaining;
+    
+    const elapsedMs = Date.now() - state.clockLastReceivedAt;
+    const elapsedSecs = Math.floor(elapsedMs / 1000);
+    let totalSec = Math.max(0, initialSecs - elapsedSecs);
+    
+    const h = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+    const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+    const s = String(totalSec % 60).padStart(2, '0');
+    
+    return `${h}:${m}:${s}`;
+  }
+
+  function getClockColor() {
+    if (state.clockState === CLOCK_STATE.FINISHED || state.clockState === CLOCK_STATE.ENDED) {
+      return '#9b59b6';
+    }
+    const secs = parseClockRemaining(getDisplayClock());
+    if (secs === null) return 'white';
+    if (secs > 600) return 'white';
+    if (secs > 300) return '#f1c40f';
+    if (secs > 0) return '#e74c3c';
+    return '#9b59b6';
+  }
+
+  function applyInitialState(stateData){
+    if (stateData.SessionInfo) state.sessionInfo = stateData.SessionInfo;
+    if (stateData.ExtrapolatedClock) mergeClockUpdate(stateData.ExtrapolatedClock);
+    else updateClockState();
+    if (stateData.LapCount) state.lapCount = stateData.LapCount;
+    if (stateData.TrackStatus) {
+      state.trackStatus = stateData.TrackStatus;
+      checkEsp32AutoSync(stateData.TrackStatus);
+    }
+    markDirty();
+  }
+
+  function checkEsp32AutoSync(trackStatusObj) {
+    if (espAutoSync.checked && trackStatusObj && trackStatusObj.Status) {
+      const targetState = TRACK_TO_ESP32_MAP[String(trackStatusObj.Status)];
+      if (targetState && targetState !== lastSentFlag) {
+        window.sendEsp32Flag(targetState);
+      }
+    }
+  }
+
+  function applyFeedUpdate(key, value){
+    switch (key){
+      case 'SessionInfo':
+        state.sessionInfo = value;
+        updateClockState();
+        markDirty('header');
+        markDirty('clock');
+        break;
+      case 'ExtrapolatedClock': mergeClockUpdate(value); break;
+      case 'LapCount': state.lapCount = value; markDirty('header'); break;
+      case 'TrackStatus':
+        state.trackStatus = value;
+        checkEsp32AutoSync(value);
+        markDirty('header');
+        break;
+      default: break;
+    }
+  }
+
+  function renderHeader(){
+    if (state.sessionInfo){
+      const meeting = state.sessionInfo.Meeting;
+      const name = (meeting && meeting.Name) ? `${meeting.Name} - ${state.sessionInfo.Name || state.sessionInfo.Type || ''}` : (state.sessionInfo.Name || 'Session');
+      sessionNameEl.textContent = name;
+    }
+    
+    if (state.extrapolatedClock){
+      clockValue.textContent = getDisplayClock();
+      clockValue.style.color = getClockColor();
+    }
+
+    renderLapCount();
+    renderTrackStatus();
+  }
+
+  function renderLapCount(){
+    if (!state.lapCount || (state.lapCount.CurrentLap == null && state.lapCount.TotalLaps == null)){
+      lapCountEl.style.display = 'none';
+      return;
+    }
+    const cur = state.lapCount.CurrentLap != null ? state.lapCount.CurrentLap : '-';
+    const total = state.lapCount.TotalLaps != null ? state.lapCount.TotalLaps : '-';
+    lapCountEl.innerHTML = `Lap <span class="cur">${cur}</span> / ${total}`;
+    lapCountEl.style.display = 'inline';
+  }
+
+  function renderTrackStatus(){
+    if (!state.trackStatus || !state.trackStatus.Status){
+      trackStatusPill.style.display = 'none';
+      return;
+    }
+    const meta = TRACK_STATUS_MAP[String(state.trackStatus.Status)];
+    if (!meta){
+      trackStatusPill.style.display = 'none';
+      return;
+    }
+    trackStatusIcon.src = meta.iconSrc || '';
+    trackStatusIcon.alt = meta.label || '';
+    trackStatusLabel.textContent = meta.label;
+    trackStatusLabel.style.color = meta.color;
+    trackStatusPill.style.display = 'inline-flex';
+  }
+
+  function tick(){
+    if (state.renderDirty.header) {
+      state.renderDirty.header = false;
+      renderHeader();
+    }
+    if (state.renderDirty.clock) {
+      state.renderDirty.clock = false;
+      if (state.extrapolatedClock) {
+        clockValue.textContent = getDisplayClock();
+        clockValue.style.color = getClockColor();
+      }
+    }
+    renderLoopId = requestAnimationFrame(tick);
+  }
+
+  function updateClockDisplay() {
+    if (isSessionEnded()) return;
+    if (state.extrapolatedClock && state.extrapolatedClock.Extrapolating) {
+      clockValue.textContent = getDisplayClock();
+      clockValue.style.color = getClockColor();
+    }
+  }
+
+  renderLoopId = requestAnimationFrame(tick);
+  clockUpdateInterval = setInterval(updateClockDisplay, 100);
+  connect();
+  connectClockWs();
+})();
+</script>
+<script>
+async function init() {
+    if (window.Neutralino && Neutralino.init) {
+        await Neutralino.init();
+        console.log("Neutralino Ready");
+    }
+}
+init();
+</script>
+</body>
+</html>

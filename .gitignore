@@ -1,0 +1,14 @@
+# Secrets - never commit real credentials
+firmware/config.py
+
+# MicroPython / Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
