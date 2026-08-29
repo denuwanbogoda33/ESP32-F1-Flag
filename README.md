@@ -57,7 +57,7 @@ address in the input field, then either:
 - Click a flag button to set it manually, or
 - Leave "Automatically sync live F1 Track Flags to ESP32" checked and the page
   will push track-status changes straight to the ESP32 as they come in from
-  the live timing feed.
+  the live timing feed. ( You better Refresh the page after entering the IP to activate the live service )
 
 ## Notes
 
